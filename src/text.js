@@ -293,3 +293,80 @@ function tabTextHints() {
     box.append(card('Outils externes (hors navigateur)', cmd('SNOW (whitespace)', 'stegsnow -C -p "motdepasse" fichier.txt'), cmd('SNOW sans mot de passe/compression', 'stegsnow -S -C fichier.txt'), cmd('Spaces/tabs en fin de ligne (vue)', 'cat -A fichier.txt | head'), cmd('Caractères non-ASCII (grep)', "grep -nP '[^\\x00-\\x7F]' fichier.txt"), cmd('Octets de chaque caractère', 'xxd fichier.txt | head -50'), cmd('Fréquences de lettres', "fold -w1 fichier.txt | sort | uniq -c | sort -rn"), cmd('Différence avec la version originale', 'diff <(fold -w1 original.txt) <(fold -w1 suspect.txt)')));
   };
 }
+
+/* ====================== DÉCODEUR TOUT-EN-UN ====================== */
+function scrCls(c) { const k = c.codePointAt(0); if (k < 128) return 'A'; if (k >= 0xFF01 && k <= 0xFF5E) return 'F'; if (isInvis(k)) return 'I'; if (k >= 0x1D400 && k <= 0x1D7FF) return 'M'; const sc = scriptOf(c); return sc === 'Greek' ? 'G' : sc === 'Cyrillic' ? 'C' : sc === 'Latin' ? 'L' : 'O'; }
+function uniStreams(s) {
+  const ch = cp(s), S = {}; const isL = c => /\p{L}/u.test(c);
+  const letters = ch.filter(isL), words = s.split(/\s+/).filter(Boolean);
+  S['Alphabet de chaque lettre (latin/fullwidth/grec/cyrillique…)'] = letters.map(scrCls);
+  S['Lettre remplacée par un homoglyphe ? (toutes les lettres)'] = letters.map(c => scrCls(c) === 'A' ? '0' : '1');
+  S['Lettre remplacée ? (seulement les lettres confondables)'] = letters.filter(c => scrCls(c) !== 'A' || HOMO_REV[c]).map(c => scrCls(c) === 'A' ? '0' : '1');
+  S['Casse (majuscule=1)'] = letters.filter(c => c.toLowerCase() !== c.toUpperCase()).map(c => c === c.toUpperCase() ? '1' : '0');
+  const runs = s.match(/[^\S\n]+/g) || [];
+  S['Espaces : longueur de chaque série'] = runs.map(r => String(Math.min(r.length, 6)));
+  S['Espaces : type de caractère de chaque série'] = runs.map(r => cp(r).map(c => c.codePointAt(0).toString(16)).join('.'));
+  S['Espaces entre mots : double=1 / simple=0'] = (s.match(/\S([^\S\n]+)(?=\S)/g) || []).map(x => /[^\S\n]{2,}|[^ \S\n]/.test(x.slice(1)) ? '1' : '0');
+  S['Fin de ligne : espaces/tabs'] = s.split('\n').flatMap(l => cp((l.match(/[^\S\n]*$/) || [''])[0]).map(c => c === '\t' ? '1' : '0'));
+  S['Caractères invisibles'] = ch.filter(c => { const k = c.codePointAt(0); return isInvis(k) && !/\s/.test(c) || k === 0xFEFF || k === 0x200B; }).map(c => c.codePointAt(0).toString(16));
+  S['Ponctuation (type)'] = ch.filter(c => /[\p{P}\p{S}]/u.test(c)).map(c => c.normalize('NFKC') === c ? c : c + '*');
+  S['Tous les caractères (alphabet ou espace)'] = ch.filter(c => c !== '\n').map(c => /\s/.test(c) ? 'S' + (c === ' ' ? '' : c.codePointAt(0).toString(16)) : scrCls(c));
+  S['Mots contenant un homoglyphe'] = words.map(w => cp(w).some(c => isL(c) && scrCls(c) !== 'A') ? '1' : '0');
+  S['Parité de la longueur des mots'] = words.map(w => String(cp(w).length % 2));
+  S['Longueur des mots'] = words.map(w => String(cp(w.replace(/[^\p{L}\p{N}]/gu, '')).length));
+  return Object.fromEntries(Object.entries(S).filter(([, v]) => v.length >= 4));
+}
+function perms(n) { if (n <= 1) return [[0]]; const r = []; const rec = (a, rest) => { if (!rest.length) return r.push(a); rest.forEach((x, i) => rec([...a, x], rest.filter((_, j) => j !== i))); }; rec([], [...Array(n).keys()]); return r; }
+function uniDecodeStream(name, sym, expect) {
+  const uniq = [...new Set(sym)], k = uniq.length; if (k < 2 || k > 6) return [];
+  const bps = Math.ceil(Math.log2(k)), res = [], ps = k <= 4 ? perms(k) : [[...Array(k).keys()]], idx = new Map(uniq.map((u, i) => [u, i]));
+  for (const p of ps) {
+    const bits0 = sym.map(x => p[idx.get(x)].toString(2).padStart(bps, '0')).join('');
+    for (const rev of [0, 1]) {
+      const bits = rev ? bits0.split('').reverse().join('') : bits0, arr = Array.from(bits, Number);
+      for (const g of [8, 7, 5]) for (let off = 0; off < g; off++) {
+        const sl = arr.slice(off); const by = bitsToText(sl, g, true); if (by.length < 3) continue;
+        const outs = g === 5 ? [by.map(v => v < 26 ? String.fromCharCode(97 + v) : '?').join(''), by.map(v => v >= 1 && v <= 26 ? String.fromCharCode(96 + v) : '?').join('')] : [by.map(v => String.fromCharCode(v)).join('')];
+        for (const o of outs) {
+          if (o.length < 3 || /\?/.test(o) && g === 5) continue; const dist = new Set(o).size; if (dist < Math.min(4, o.length) || (o.length > 6 && dist / o.length < 0.3)) continue;
+          const pr = [...o].filter(c => c >= ' ' && c <= '~').length / o.length; if (pr < 1) continue;
+          const lt = (o.match(/[A-Za-z ]/g) || []).length / o.length; if (lt < 0.6) continue;
+          if (o.length >= 6) { const cnt = {}; for (const ch of o) cnt[ch] = (cnt[ch] || 0) + 1; if (Math.max(...Object.values(cnt)) / o.length > 0.3) continue; if (!/(the|and|at|on|of|to|is|you|rendez|vous|le|la|les|des|est|que|flag|ctf|key|pass|http|secret|hello|message|bonjour)/i.test(o)) continue; }
+        let sc = o.length >= 6 ? textScore(o) + (/[A-Z]/.test(o.slice(1)) && /[a-z]/.test(o) && !/\s/.test(o) ? -30 : 0) + Math.min(o.length, 40) * 0.5 : (g === 8 && off === 0 && !rev && /^[\x20-\x7e]+$/.test(o) && lt >= 0.6 ? 90 : 0);
+          if (expect && o.toLowerCase().includes(expect.toLowerCase())) sc += 500; if (sc > (g === 5 ? 95 : 85) || (o.length < 6 && sc >= 70)) res.push({ name, g, off, rev, perm: uniq.map((u, i) => u + '→' + p[i]).join(' '), text: o, sc });
+        }
+      }
+    }
+  }
+  return res;
+}
+function uniDecode(s, expect) {
+  const st = uniStreams(s), res = []; const bin = Object.entries(st).filter(([, v]) => new Set(v).size === 2 && v.every(x => x === '0' || x === '1'));
+  const all = { ...st };
+  for (let i = 0; i < bin.length; i++) for (let j = 0; j < bin.length; j++) if (i !== j) all[bin[i][0].split(' ')[0] + '… + ' + bin[j][0].split(' ')[0] + '…'] = bin[i][1].concat(bin[j][1]);
+  all['Tous les canaux binaires à la suite'] = bin.flatMap(b => b[1]);
+  for (const [n, v] of Object.entries(all)) res.push(...uniDecodeStream(n, v, expect));
+  const seen = new Set(), uniq = []; res.sort((a, b) => b.sc - a.sc).forEach(r => { if (!seen.has(r.text)) { seen.add(r.text); uniq.push(r); } });
+  return { streams: st, results: uniq.slice(0, 15) };
+}
+function tabUniversal() {
+  return async box => {
+    const tb = textBox(7), exp = txt('Message attendu (facultatif — améliore la recherche)', '', 320, 'ex: rendezvous'), res = h('div');
+    function run() {
+      const s = tb.t.value, nodes = []; if (!s) return;
+      const { streams, results } = uniDecode(s, exp.q.value.trim());
+      const F = [];
+      const tags = cp(s).filter(c => isTag(c.codePointAt(0))); if (tags.length) F.push(h('div', {}, finding('bad', 'Caractères Tag : message ASCII invisible'), out(tags.map(c => String.fromCharCode(c.codePointAt(0) - 0xE0000)).join(''))));
+      const vs = cp(s).filter(c => isVS(c.codePointAt(0))); if (vs.length) F.push(h('div', {}, finding('bad', 'Sélecteurs de variation : octets cachés'), out(bytesToStr(Uint8Array.from(vs.map(c => { const k = c.codePointAt(0); return k >= 0xE0100 ? k - 0xE0100 + 16 : k - 0xFE00; }))))));
+      nodes.push(...F);
+      nodes.push(h('h3', {}, '1. Traduction directe des homoglyphes'), out(deHomo(s).replace(/[ \t]{2,}/g, ' ')));
+      nodes.push(h('h3', {}, '2. Messages cachés trouvés'));
+      if (results.length) nodes.push(h('p', { class: 'muted' }, 'Résultats classés par lisibilité. Chaque ligne = un canal + une règle de décodage (groupes de bits, ordre, polarité).'), table(['Score', 'Canal', 'Règle', 'Texte décodé'], results.map(r => [r.sc.toFixed(0), r.name, `${r.g} bits, décalage ${r.off}${r.rev ? ', inversé' : ''} · ${r.perm}`, h('b', {}, r.text.slice(0, 120))])));
+      else nodes.push(finding('warn', 'Aucun texte lisible trouvé avec les codages simples.', 'Le message est peut-être compressé, chiffré, ou stocké dans des caractères perdus au copier-coller. Charge le fichier d\'origine plutôt qu\'un texte collé.'));
+      const bitsCap = Object.values(streams).reduce((a, v) => a + v.length * Math.log2(Math.max(2, new Set(v).size)), 0);
+      nodes.push(h('h3', {}, '3. Canaux détectés'), table(['Canal', 'Éléments', 'Valeurs distinctes', 'Aperçu'], Object.entries(streams).map(([n, v]) => [n, '' + v.length, '' + new Set(v).size, v.slice(0, 40).join(' ')])), h('p', { class: 'muted' }, `Capacité maximale théorique (tous canaux, ≈ ${Math.round(bitsCap)} bits ≈ ${Math.floor(bitsCap / 8)} caractères ASCII — en pratique bien moins car les canaux se recoupent).`));
+      res.replaceChildren(...nodes);
+    }
+    box.append(card('Décodeur tout-en-un', h('p', { class: 'muted' }, 'Prend en compte tous les canaux d\'un coup : homoglyphes (chaque alphabet : latin, fullwidth, grec, cyrillique), espaces (simples/doubles/spéciaux), caractères invisibles, casse, ponctuation. Essaie les groupements 5/7/8 bits, tous les ordres et polarités, et classe ce qui ressemble à du texte.'), tb, h('div', { class: 'row' }, exp, btn('Décoder', run, 'pri')), res)); if (tb.t.value) run();
+  };
+}
