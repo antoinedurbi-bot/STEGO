@@ -1,0 +1,10 @@
+Fichiers d'essai pour STEGO.lab (ouvre index.html puis dépose-les)
+
+lsb.png    Message texte caché en LSB (RGB, ligne par ligne, MSB d'abord)  -> Image > Extraction LSB > « Lancer »
+trail.png  PNG avec une archive ZIP collée après IEND                      -> Image > Triage / Signatures
+badh.png   PNG dont la hauteur est falsifiée (CRC faux)                    -> Image > Structure > « Chercher la hauteur »
+lsb.wav    WAV 16 bits, message dans le LSB des échantillons               -> Audio > LSB WAV > « Lancer »
+morse.wav  « SOS » en Morse (700 Hz)                                       -> Audio > Morse · DTMF
+dtmf.wav   Touches 1 2 3 en DTMF                                           -> Audio > Morse · DTMF > DTMF
+zw.txt     Texte avec caractères zéro-largeur                              -> Texte > Invisibles
+t.pdf      PDF à 2 révisions avec texte blanc caché                        -> Documents > PDF
