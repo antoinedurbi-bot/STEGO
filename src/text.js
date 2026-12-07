@@ -39,6 +39,7 @@ function tabTextInspect() {
       if (/^[A-Z2-7]{16,}={0,6}$/.test(nospace)) F.push(['warn', 'Ressemble à du base32.']);
       if (!F.length) F.push(['ok', 'Aucune anomalie Unicode évidente. Pense aux techniques « à la main » (acrostiches…) → onglet Aide-mémoire.']);
       nodes.push(renderFindings(F));
+      if (scripts.has('Latin') && (scripts.has('Cyrillic') || scripts.has('Greek')) || /[\uFF01-\uFF5E]/.test(s)) nodes.push(h('h3', {}, '✅ Traduction directe (homoglyphes → latin)'), out(deHomo(s).replace(/[ \t]{2,}/g, ' ')));
       if (hist.size) nodes.push(h('h3', {}, 'Caractères non-ASCII'), table(['Caractère', 'Code', 'Occ.', 'Script / nom'], [...hist].sort((a, b) => b[1] - a[1]).slice(0, 80).map(([c, n]) => [isInvis(c) ? '∅' : String.fromCodePoint(c), hexcp(c), '' + n, INVIS[c] || (isTag(c) ? 'Tag → ASCII ' + JSON.stringify(String.fromCharCode(c - 0xE0000)) : isVS(c) ? 'Variation selector' : scriptOf(String.fromCodePoint(c)) || '—')])));
       let vis = ''; for (const ch of chars) { const c = ch.codePointAt(0); vis += c === 10 ? '\n' : isInvis(c) ? `⟦${c.toString(16).toUpperCase()}⟧` : c < 32 && c !== 9 ? `⟦${c.toString(16)}⟧` : c === 9 ? '→\t' : ch; }
       const vv = h('pre', { class: 'pre' }); vv.innerHTML = vis.replace(/[&<>]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m])).replace(/⟦([0-9A-Fa-f]+)⟧/g, '<span class="zw">$1</span>').replace(/([^\x00-\x7f←-→])/g, m => scriptOf(m) && scriptOf(m) !== 'Latin' ? `<span class="hg">${m}</span>` : m);
@@ -92,8 +93,8 @@ function tabHomo() {
       const normal = deHomo(s), nodes = [];
       nodes.push(rows.length ? finding('bad', rows.length + ' homoglyphe(s) trouvé(s).') : finding('ok', 'Aucun homoglyphe connu trouvé.'));
       if (rows.length) {
-        nodes.push(table(['Pos.', 'Car.', 'Code', 'Script', 'Ressemble à'], rows.slice(0, 300)));
-        nodes.push(h('h3', {}, 'Texte normalisé (tout en latin)'), out(normal));
+        nodes.push(h('h3', {}, '✅ Traduction directe (tout en latin)'), out(normal), h('h3', {}, 'Même texte, espaces multiples réduits'), out(normal.replace(/[ \t]{2,}/g, ' ')));
+        nodes.push(h('h3', {}, 'Détail des caractères remplacés'), table(['Pos.', 'Car.', 'Code', 'Script', 'Ressemble à'], rows.slice(0, 300)));
         const sub = bits1.length;
         const f = (arr, inv) => bytesToStr(Uint8Array.from(bitsToText(inv ? arr.map(x => 1 - x) : arr, 8)));
         nodes.push(h('h3', {}, 'Décodage binaire : lettre « confondable » → 1 si remplacée par un homoglyphe, 0 sinon'), h('p', { class: 'muted' }, sub + ' positions confondables → ' + Math.floor(sub / 8) + ' octets. Teste aussi la polarité inverse.'), h('b', {}, 'Polarité normale'), out(visible(Uint8Array.from(bitsToText(bits1, 8)))), h('b', {}, 'Polarité inverse'), out(visible(Uint8Array.from(bitsToText(bits1.map(x => 1 - x), 8)))));
