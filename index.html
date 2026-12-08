@@ -1641,6 +1641,20 @@ function uniDecode(s, expect) {
   const seen = new Set(), uniq = []; res.sort((a, b) => b.sc - a.sc).forEach(r => { if (!seen.has(r.text)) { seen.add(r.text); uniq.push(r); } });
   return { streams: st, results: uniq.slice(0, 15) };
 }
+
+/* Décodeur exact de « Steg of the Dump » (holloway.nz/steg) */
+const HW = (() => {
+  const fw = c => String.fromCharCode(c.charCodeAt(0) + 0xFEE0), H = {};
+  for (let c = 0x21; c <= 0x7e; c++) { const ch = String.fromCharCode(c); if (ch === '#') continue; H[ch] = [(0xFEE0 + c).toString(16).toUpperCase()]; }
+  const add = (k, l) => H[k].push(...l);
+  add('A', ['0391', '0410']); add('B', ['0392', '0412']); add('C', ['03F9', '216D']); add('E', ['0395', '0415']); add('H', ['0397', '041D']); add('I', ['0399', '0406']); add('K', ['039A', '212A']); add('M', ['039C', '041C']); add('O', ['039F', '041E']); add('P', ['03A1', '0420']); add('T', ['03A4', '0422']); add('V', ['0474', '2164']); add('X', ['03A7', '2169']); add('Y', ['03A5', '04AE']);
+  add('c', ['03F2', '0441']); add('i', ['0456', '2170']); add('o', ['03BF', '043E']); add('v', ['03BD', '2174']); add('x', ['0445', '2179']);
+  H[' '] = ['2000', '2001', '2002', '2003', '2004', '2005', '2006', '2007', '2008', '2009', '200A', '2028', '2029', '202F', '205F'];
+  const ALPHA = " abcdefghijklmnopqrstuvwxyz123456789'0.:/\\%-_?&;".split(''), AB = ALPHA.length.toString(2).length;
+  const zp = (v, l) => (new Array(l).join('0') + v).substr(-l, l), LK = {};
+  for (const [c, o] of Object.entries(H)) { const bl = (o.length + 1).toString(2).length - 1; LK[c] = zp('0', bl); o.forEach((x, i) => LK[String.fromCharCode(parseInt(x, 16))] = zp((i + 1).toString(2), bl)); }
+  return { decode(t) { let b = '', used = 0; for (const c of t) if (LK[c]) { b += LK[c]; used++; } let r = ''; while (b.length) { const d = parseInt(zp(b.substr(0, AB), AB), 2); if (ALPHA[d]) r += ALPHA[d]; b = b.substr(AB); } return { text: r, used }; }, AB };
+})();
 function tabUniversal() {
   return async box => {
     const tb = textBox(7), exp = txt('Message attendu (facultatif — améliore la recherche)', '', 320, 'ex: rendezvous'), res = h('div');
@@ -1652,7 +1666,10 @@ function tabUniversal() {
       const vs = cp(s).filter(c => isVS(c.codePointAt(0))); if (vs.length) F.push(h('div', {}, finding('bad', 'Sélecteurs de variation : octets cachés'), out(bytesToStr(Uint8Array.from(vs.map(c => { const k = c.codePointAt(0); return k >= 0xE0100 ? k - 0xE0100 + 16 : k - 0xFE00; }))))));
       nodes.push(...F);
       nodes.push(h('h3', {}, '1. Traduction directe des homoglyphes'), out(deHomo(s).replace(/[ \t]{2,}/g, ' ')));
-      nodes.push(h('h3', {}, '2. Messages cachés trouvés'));
+      { const hw = HW.decode(s), nonAsciiSp = [...s].filter(c => /[\u2000-\u200a\u2028\u2029\u202f\u205f]/.test(c)).length, sp = (s.match(/ /g) || []).length;
+        nodes.push(h('h3', {}, '2. Décodage « Steg of the Dump » (holloway.nz/steg)'), out(hw.text.trim() ? hw.text : '(vide)'));
+        if (sp > 3 && !nonAsciiSp) nodes.push(finding('warn', 'Les espaces sont tous des espaces ASCII : cet outil cache 4 bits dans CHAQUE espace (espaces cadratin/fine/insécable…). Le copier-coller les a probablement normalisés, donc le message est perdu. Recopie le texte depuis la zone de texte du site (Ctrl+A, Ctrl+C) sans passer par un messager/éditeur qui nettoie les espaces.')); }
+      nodes.push(h('h3', {}, '3. Messages cachés trouvés (autres codages)'));
       if (results.length) nodes.push(h('p', { class: 'muted' }, 'Résultats classés par lisibilité. Chaque ligne = un canal + une règle de décodage (groupes de bits, ordre, polarité).'), table(['Score', 'Canal', 'Règle', 'Texte décodé'], results.map(r => [r.sc.toFixed(0), r.name, `${r.g} bits, décalage ${r.off}${r.rev ? ', inversé' : ''} · ${r.perm}`, h('b', {}, r.text.slice(0, 120))])));
       else nodes.push(finding('warn', 'Aucun texte lisible trouvé avec les codages simples.', 'Le message est peut-être compressé, chiffré, ou stocké dans des caractères perdus au copier-coller. Charge le fichier d\'origine plutôt qu\'un texte collé.'));
       const bitsCap = Object.values(streams).reduce((a, v) => a + v.length * Math.log2(Math.max(2, new Set(v).size)), 0);
